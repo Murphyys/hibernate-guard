@@ -1,5 +1,9 @@
 # HibernateGuard
 
+> **⚠️ ARCHIVED (2026-08-10)** — ยกเลิกใช้งานแล้ว รัน `uninstall.ps1` ถอนออกจากเครื่องเรียบร้อย (scheduled task, hooks, runtime dir, busy-flag dir) เหตุผล: เครื่องเข้า sleep เองจากสาเหตุอื่น (`Sleep Reason: Application API` ใน event log) ก่อนที่ idle จะครบ 30 นาทีทุกครั้ง ทำให้ watcher ไม่เคยมีโอกาส trigger จริงเลยตั้งแต่ arm (30 ก.ค.) — ไอซ์เลยรู้สึกว่าใช้ไม่ได้และตัดสินใจเลิกใช้ ไม่ใช่บั๊กของโปรเจกต์เอง แค่ไม่เคยมีจังหวะให้มันทำงาน เก็บ repo ไว้เป็น local archive/reference
+>
+> **ถ้าจะฟื้นใหม่ในอนาคต** ต้องแก้ก่อน: ต้องจัดการกรณีเครื่อง sleep เองมาก่อน (เช่น sync กับ Windows power plan idle timeout ให้สั้นกว่า/สอดคล้องกับ `idleMinutes` หรือ hook เข้ากับ sleep event แทนที่จะพึ่ง idle counter อย่างเดียว) — ไม่งั้นจะเจอปัญหาเดิม
+
 Hibernate เครื่อง Windows อัตโนมัติเมื่อ **Claude Code ทำงานเสร็จแล้ว** และ **ไม่มีการใช้ mouse/keyboard นานเกินกำหนด** — แก้ปัญหาเปิดคอมทิ้งไว้ทั้งคืนเพราะเผลอหลับระหว่างรอ Claude รันงานยาวๆ
 
 ## เงื่อนไขการ hibernate (ต้องผ่านทุกข้อ)
