@@ -1,58 +1,58 @@
 # Claude Instructions — hibernate-guard
 
-กฎเฉพาะโปรเจคนี้ (กฎร่วมอยู่ที่ `dev/CLAUDE.md` + `~/.claude/CLAUDE.md`)
+Rules specific to this project (shared rules are in `dev/CLAUDE.md` + `~/.claude/CLAUDE.md`)
 
-## สิ่งที่ต้องรู้ก่อนแก้โค้ด
+## What you need to know before editing code
 
-- **PowerShell 5.1 เท่านั้น** — ห้ามใช้ ternary, `??`, `?.`, pipeline chain `&&`/`||`
-- Runtime จริงอยู่ที่ `%LOCALAPPDATA%\HibernateGuard` — แก้โค้ดใน repo แล้วต้องรัน `install.ps1` ซ้ำถึงจะมีผล (ยกเว้น `config.json` ที่ installer จะไม่ทับของเดิม)
-- `install.ps1`/`uninstall.ps1` แตะ `~/.claude/settings.json` — แก้ logic ส่วนนี้ต้องระวังไม่ทับ hooks อื่น (มี Obsidian git-push hook อยู่ใน `Stop`)
-- การทดสอบ watcher ใช้ `-SimulateIdleSeconds` + `-CountdownOverrideSeconds` (ดู README)
-- Scheduled task ชื่อ `HibernateGuard` — `-MultipleInstances IgnoreNew` สำคัญ อย่าเอาออก (กัน instance ซ้อนตอน countdown)
+- **PowerShell 5.1 only** — do not use ternary, `??`, `?.`, pipeline chain `&&`/`||`
+- The real runtime lives at `%LOCALAPPDATA%\HibernateGuard` — after editing code in the repo you must re-run `install.ps1` for it to take effect (except `config.json`, which the installer does not overwrite)
+- `install.ps1`/`uninstall.ps1` touch `~/.claude/settings.json` — when changing this logic be careful not to overwrite other hooks (there is an Obsidian git-push hook in `Stop`)
+- Test the watcher with `-SimulateIdleSeconds` + `-CountdownOverrideSeconds` (see README)
+- The scheduled task is named `HibernateGuard` — `-MultipleInstances IgnoreNew` is important, do not remove it (prevents overlapping instances during the countdown)
 
-## Install rule — ห้ามติดตั้งผ่าน shell tool ของ AI agent ⚠️
+## Install rule — never install through an AI agent's shell tool ⚠️
 
-`install.ps1` **ต้องรันจากหน้าต่าง PowerShell จริงของ Ice เท่านั้น** — ห้ามให้ Claude Code (หรือ agent อื่น) รันผ่าน shell tool ของตัวเอง
+`install.ps1` **must be run only from Ice's real PowerShell window** — do not let Claude Code (or any other agent) run it through its own shell tool
 
-Shell tool ของ Claude Code รันใน sandbox ที่มี **filesystem overlay**: ไฟล์ที่ copy ลง `%LOCALAPPDATA%\HibernateGuard` จะเห็นแค่ในมุมมองของ tool session เท่านั้น **ไม่ลงดิสก์จริง** ส่วน `Register-ScheduledTask` ไปที่ Task Scheduler service จริง → ได้ task ที่ชี้ไปยังไฟล์ที่ไม่มีอยู่จริง เงียบๆ ไม่มี error
+Claude Code's shell tool runs in a sandbox with a **filesystem overlay**: files copied to `%LOCALAPPDATA%\HibernateGuard` are visible only from the tool session's point of view and **are not written to the real disk**, while `Register-ScheduledTask` goes to the real Task Scheduler service → you get a task pointing at files that don't actually exist, silently with no error
 
-วิธีตรวจว่าติดตั้งจริงหรือไม่ (เช็คจากนอก sandbox เสมอ):
+How to check whether it is really installed (always check from outside the sandbox):
 
 ```powershell
-Get-ChildItem "$env:LOCALAPPDATA\HibernateGuard"   # ต้องเห็น watcher.ps1 / config.json / busy\
-Get-ScheduledTaskInfo -TaskName HibernateGuard     # LastTaskResult ต้องเป็น 0
-Get-Content "$env:LOCALAPPDATA\HibernateGuard\watcher.log" -Tail 5   # ต้องมี entry เดินตามเวลาจริง
+Get-ChildItem "$env:LOCALAPPDATA\HibernateGuard"   # must show watcher.ps1 / config.json / busy\
+Get-ScheduledTaskInfo -TaskName HibernateGuard     # LastTaskResult must be 0
+Get-Content "$env:LOCALAPPDATA\HibernateGuard\watcher.log" -Tail 5   # must have entries advancing in real time
 ```
 
-`install.ps1` มี **post-install self-check** (step 6) ที่ยิง task ชั่วคราวไปตรวจว่า Task Scheduler มองเห็น `watcher.ps1` จริงไหม — ถ้าขึ้น FAIL แปลว่ากำลังติดตั้งจาก sandbox ให้ไปรันจาก PowerShell จริง
+`install.ps1` has a **post-install self-check** (step 6) that fires a temporary task to check whether Task Scheduler really sees `watcher.ps1` — if it shows FAIL it means the install is running from a sandbox, so run it from a real PowerShell
 
-### ถ้าแก้สคริปต์จากใน Claude Code — ต้อง deploy **สองฝั่ง** ⚠️
+### If editing the scripts from inside Claude Code — deploy **both sides** ⚠️
 
-runtime มี 2 มุมมองที่ไม่ตรงกัน และคนละตัวอ่านคนละฝั่ง:
+The runtime has 2 views that don't match, and different components read different sides:
 
-| ใครรัน | อ่านจาก | deploy ยังไง |
+| Who runs | Reads from | How to deploy |
 |---|---|---|
-| `watcher.ps1` (Task Scheduler) | **ดิสก์จริง** | ให้ scheduled task copy repo → runtime |
-| `hibernate-hook.ps1` (hooks ของ Claude Code) | **sandbox overlay** | copy ด้วย shell tool ปกติ |
+| `watcher.ps1` (Task Scheduler) | **real disk** | have the scheduled task copy repo → runtime |
+| `hibernate-hook.ps1` (Claude Code hooks) | **sandbox overlay** | copy with the normal shell tool |
 
-เจอตอน 2026-07-30: deploy hook ตัวใหม่ลงดิสก์จริงแล้วแต่ hook ยังเขียน path เดิม เพราะ overlay บังสคริปต์เก่า (1164 bytes ลงวันที่ 20 ก.ค.) ไว้อยู่ — **แก้ฝั่งเดียวไม่พอ ต้องทับทั้งสองฝั่งเสมอ** ไม่งั้นสองตัวนี้จะคนละเวอร์ชันเงียบๆ
+Found on 2026-07-30: the new hook was deployed to the real disk but the hook still wrote the old path, because the overlay was still shadowing the old script (1164 bytes dated 20 Jul) — **fixing one side is not enough, you must always overwrite both** or the two will silently be different versions
 
 ## Pending / Known issues
 
-- **🗄️ ARCHIVED (2026-08-10) — เลิกใช้แล้ว, uninstall.ps1 รันสำเร็จ (ยืนยันจาก terminal output ของ ice):** root cause ที่แท้จริงคือเครื่อง sleep เอง (`Sleep Reason: Application API` จาก event log) ก่อน idle จะครบ 30 นาทีทุกครั้งในวันที่ตรวจ (10 ส.ค.) — watcher เลยไม่เคยได้ trigger จริงสักครั้งตั้งแต่ arm 30 ก.ค. แม้ scheduled task จะรันทุกนาทีสำเร็จ (`LastTaskResult=0`) และ hook/busy-flag mechanism ทำงานถูกต้องทุกจุดที่ตรวจ (diff repo↔runtime identical, hooks ครบใน settings.json) จุดที่ยังไม่ทันได้แก้ก่อนเลิกใช้ (เผื่อฟื้นใหม่): sync กับ sleep event ของ Windows แทนที่จะพึ่ง idle-counter อย่างเดียว, และ fail-open ของ busy-dir หาย (ดูข้อล่างสุด) ก็ยังไม่ได้แก้
-- **✅ ARMED แล้ว (2026-07-30) — `dryRun = false` บนดิสก์จริง** ผ่าน gate ครบทั้ง 2 ด่านก่อน arm: (1) watcher เดินตาม trigger จริงทุก 1 นาที (2) busy flag ของ session โผล่ที่ `%TEMP%\HibernateGuard-busy` และ **scheduled task อ่านเห็น** = busy-check ทำงานจริงไม่ใช่แค่ใน overlay. pause ใช้ desktop shortcut "Hibernate Guard Toggle" หรือสร้าง `paused.flag` ใน install dir
-- **✅ 2026-07-30 busy flag ย้ายไป `%TEMP%\HibernateGuard-busy` (แก้แล้ว):** ทดสอบแล้วพบว่า hooks ของ Claude Code เขียน flag ลง **sandbox overlay** เหมือน installer เดิม — hook สร้าง `9561f7a5….flag` ตรงเวลาที่ยิง prompt จริง แต่ scheduled task บนเครื่องจริงเห็น busy dir **ว่างเปล่า** = busy-check ตายสนิท. แก้โดยย้าย busy dir ออกจาก `%LOCALAPPDATA%` (ถูก virtualize) ไป `%TEMP%` (ไม่ถูก virtualize — ยืนยันแล้วว่า `$env:TEMP` ของ task กับของ agent ตรงกันคือ `C:\Users\icebo\AppData\Local\Temp`). **`hibernate-hook.ps1` กับ `watcher.ps1` ต้องชี้ path เดียวกันเสมอ** — แก้ที่เดียวไม่พอ
-- **⚠️ สาเหตุอันดับ 1 ของ "ทำไมไม่ hibernate" นับจากนี้ — flag ค้างจาก session อื่น:** ice เปิด Claude Code หลาย session พร้อมกัน (ตอน arm มี 5 flag สดพร้อมกัน) ตราบใดที่มี flag สักอันอยู่ = busy = ไม่หลับ ซึ่ง**ถูกต้องตาม design** แต่หน้าตาเหมือนพังเป๊ะ. session ที่ตายโดยไม่ยิง `Stop` จะทิ้ง flag ค้างได้ถึง 6 ชม. (`staleFlagHours`) เช็คก่อนไล่ debug อย่างอื่นเสมอ:
+- **🗄️ ARCHIVED (2026-08-10) — no longer in use, uninstall.ps1 ran successfully (confirmed from Ice's terminal output):** the real root cause is that the machine slept on its own (`Sleep Reason: Application API` from the event log) before idle reached 30 minutes every time on the day checked (10 Aug) — so the watcher never got a real trigger even once since it was armed on 30 Jul, even though the scheduled task ran successfully every minute (`LastTaskResult=0`) and the hook/busy-flag mechanism worked correctly at every point checked (diff repo↔runtime identical, hooks complete in settings.json). Things not yet fixed before it was abandoned (in case it is revived): sync with the Windows sleep event instead of relying on the idle counter alone, and the fail-open when the busy-dir is missing (see the last item) is also still unfixed
+- **✅ ARMED (2026-07-30) — `dryRun = false` on the real disk** after passing both gates before arming: (1) the watcher advanced on its real trigger every 1 minute (2) the session's busy flag showed up at `%TEMP%\HibernateGuard-busy` and **the scheduled task could see it** = the busy-check works for real, not just inside the overlay. Pause with the desktop shortcut "Hibernate Guard Toggle" or create `paused.flag` in the install dir
+- **✅ 2026-07-30 busy flag moved to `%TEMP%\HibernateGuard-busy` (fixed):** testing found that Claude Code hooks write flags to the **sandbox overlay**, just like the old installer — the hook created `9561f7a5….flag` at the exact time the prompt was really fired, but the scheduled task on the real machine saw the busy dir **empty** = the busy-check was completely dead. Fixed by moving the busy dir out of `%LOCALAPPDATA%` (virtualized) to `%TEMP%` (not virtualized — confirmed that the task's `$env:TEMP` and the agent's match: `C:\Users\icebo\AppData\Local\Temp`). **`hibernate-hook.ps1` and `watcher.ps1` must always point to the same path** — fixing only one is not enough
+- **⚠️ The #1 cause of "why isn't it hibernating" from now on — flags left by other sessions:** Ice opens several Claude Code sessions at once (5 fresh flags simultaneously when arming). As long as any flag exists = busy = no sleep, which is **correct by design** but looks exactly like it's broken. A session that dies without firing `Stop` can leave a flag lingering for up to 6 hours (`staleFlagHours`). Always check this before debugging anything else:
   ```powershell
   Get-ChildItem "$env:TEMP\HibernateGuard-busy" -Filter *.flag | Select-Object Name,LastWriteTime
   ```
-- **⚠️ fail-open ที่ยังไม่ได้แก้ — busy dir หายแล้วถือว่าไม่ busy:** `watcher.ps1:70` (`Test-Busy`) ถ้า `$busyDir` ไม่มีอยู่จะ `return $false` = ไม่ busy → hibernate ต่อ. ตอน busy dir อยู่ใน install dir ความเสี่ยงต่ำ แต่ตอนนี้ย้ายมา `%TEMP%` ซึ่ง **Storage Sense / Disk Cleanup ลบได้** ถ้าโดนลบตอนมี session ทำงานอยู่ = หลับทับงาน. ช่องแคบ (hook สร้าง dir คืนทุกครั้งที่ `-Action busy`) แต่ควรแก้ให้ "dir หาย" ถือว่า busy หรือ log warning แทนที่จะเงียบๆ ปล่อยผ่าน — รอ ice ตัดสินใจ
-- **อาการที่ดูเหมือนบั๊กแต่ไม่ใช่ — popup นับ 90 วิ ครบแล้วไม่ดับ แล้วนับใหม่:** นั่นคือ dry-run ทำงานถูกต้อง (`watcher.ps1` เจอ `dryRun:true` → log แล้ว `exit 0` ไม่ยิง `shutdown /h`) แล้ว task ยิงใหม่นาทีถัดไป เงื่อนไขยังครบ → popup ใหม่. ถ้าเห็นอาการนี้ให้เช็ค `dryRun` ใน config ก่อนจะไปไล่ debug อย่างอื่น
-- Hooks มีผลเฉพาะ Claude Code session ที่เปิดใหม่หลังติดตั้ง — session ที่เปิดค้างก่อนติดตั้งจะไม่สร้าง busy flag
-- Background task (`run_in_background`) ไม่ถูกนับเป็น busy — by design (ยอมรับแล้ว)
-- **2026-07-20 แก้บั๊ก:** stale-flag cleanup เดิมอยู่ใน `Test-Busy` ซึ่งถูกเรียกก็ต่อเมื่อ idle ผ่าน 30 นาทีแล้ว — ถ้าเครื่อง active ทั้งวัน flag จาก session ที่ crash/ปิดกลางคันจะไม่เคยถูกกวาดเลย แก้โดยแยก `Remove-StaleFlags` ออกมารันทุก pass ไม่ต้องรอ idle (ดู `watcher.ps1`)
-- **สังเกตจริง:** เครื่อง Ice มี `claude.exe` process รันพร้อมกันได้เยอะมาก (~14 ตัวตอนตรวจ) จาก MCP/scheduled task ต่างๆ (เช่น todo→Obsidian sync) — busy-check จะบล็อก hibernate ตราบใดที่ session ไหนก็ตามยังไม่ยิง `Stop` ซึ่งถูกต้องตาม design แต่ทำให้ hibernate ไม่เกิดขึ้นบ่อยกว่าที่คาดถ้ามี background job ทำงานยาวๆ ระหว่างคืน
-- **✅ 2026-07-29 root cause ที่แท้จริง (แก้แล้ว):** task ไม่เคยรันสำเร็จ**เลยสักครั้ง**ตั้งแต่ติดตั้ง 20 ก.ค. เพราะ `install.ps1` ถูกรันผ่าน shell tool ของ Claude Code → ไฟล์ runtime ลงแค่ใน sandbox overlay **ดิสก์จริงมีแต่โฟลเดอร์เปล่า** (`watcher.log` ไม่เคยมีอยู่จริงด้วยซ้ำ) อาการทุกอย่างอธิบายด้วยข้อนี้ข้อเดียว: `0x8007010B` = ERROR_DIRECTORY (WorkingDirectory ชี้ไปโฟลเดอร์ที่ไม่มี), `0xFFFD0000` = powershell เปิดสคริปต์ `-File` ไม่ได้, entry ใน `watcher.log` มีแค่ 5 นาทีกระจัดกระจาย (= การรันมือทุกครั้ง) ไม่เคยเดินทุก 1 นาที. แก้โดยให้ scheduled task เอง copy ไฟล์จาก repo → runtime (task คือ actor เดียวที่อยู่บนเครื่องจริง) → กฎกันซ้ำอยู่ใน section `Install rule` ด้านบน
-- **❌ 2026-07-20 misdiagnosis (ตกไปแล้ว — อย่าเชื่อ):** เคยสรุปว่า "Task Scheduler หยุดรัน process ตั้งแต่ 10:08 / เป็นปัญหา session token / น่าจะแก้ได้ด้วย reboot" — **ผิดทั้งหมด** พิสูจน์แล้วว่า reboot ไป 29 ก.ค. 19:00 ก็ยัง error เดิม และ task อื่นของ user เดียวกัน (OneDrive/Brave/Zoom) รันสำเร็จ 0x0 ตลอด; ส่วนที่อ้างว่า "conhost รันสำเร็จตอน 10:08" คือการรันมือ ไม่ใช่ task
-- **ข้อจำกัดของ self-check ใน `install.ps1`:** มันเขียนผล probe ลง `%TEMP%` แล้วอ่านกลับจาก shell ที่ติดตั้ง — ถ้า sandbox รุ่นถัดไป virtualize `%TEMP%` ด้วย มันอาจอ่านค่าจาก overlay แล้วรายงาน PASS ผิดได้ ตอนนี้ครอบเคสที่เจอจริงพอ (overlay เฉพาะ `%LOCALAPPDATA%`) แต่ถ้าจะให้แน่จริงต้องให้ probe task เขียนผลไปที่ path ที่ยืนยันแล้วว่าไม่ถูก virtualize
-- **`Microsoft-Windows-TaskScheduler/Operational` log ปิดอยู่** (`IsEnabled: False`) — `wevtutil sl /e:true` รอบก่อนไม่ติด (ต้อง admin) เลยไม่เคยเก็บ event ให้ดูเลย ถ้าจะใช้ debug รอบหน้าต้องเปิดจาก PowerShell ที่ยกสิทธิ์ admin ก่อน
+- **⚠️ Unfixed fail-open — a missing busy dir is treated as not busy:** `watcher.ps1:70` (`Test-Busy`) returns `$false` if `$busyDir` does not exist = not busy → continue to hibernate. When the busy dir was inside the install dir the risk was low, but it has now moved to `%TEMP%`, which **Storage Sense / Disk Cleanup can delete**; if it gets deleted while a session is working = sleeping over the work. The window is narrow (the hook recreates the dir every time on `-Action busy`) but it should be fixed so that a "missing dir" counts as busy or logs a warning instead of silently passing through — waiting for Ice's decision
+- **A symptom that looks like a bug but isn't — the popup counts 90 s, finishes without disappearing, then counts again:** that is dry-run working correctly (`watcher.ps1` finds `dryRun:true` → logs and `exit 0` without firing `shutdown /h`), then the task fires again the next minute, the conditions are still met → a new popup. If you see this symptom, check `dryRun` in the config before debugging anything else
+- Hooks only take effect for Claude Code sessions opened after installation — sessions left open from before installation will not create busy flags
+- Background tasks (`run_in_background`) are not counted as busy — by design (accepted)
+- **2026-07-20 bug fix:** the old stale-flag cleanup was inside `Test-Busy`, which is only called after idle has passed 30 minutes — if the machine is active all day, flags from crashed/mid-way-closed sessions are never swept at all. Fixed by splitting `Remove-StaleFlags` out to run every pass without waiting for idle (see `watcher.ps1`)
+- **Observed in practice:** Ice's machine can have very many `claude.exe` processes running at once (~14 at the time of checking) from various MCPs/scheduled tasks (e.g. the todo→Obsidian sync) — the busy-check blocks hibernate as long as any session has not fired `Stop`, which is correct by design but means hibernate happens less often than expected if background jobs run long overnight
+- **✅ 2026-07-29 true root cause (fixed):** the task **never once succeeded** since installation on 20 Jul because `install.ps1` was run through Claude Code's shell tool → the runtime files landed only in the sandbox overlay, **the real disk had only empty folders** (`watcher.log` never even existed for real). Every symptom is explained by this one item: `0x8007010B` = ERROR_DIRECTORY (WorkingDirectory points to a folder that doesn't exist), `0xFFFD0000` = powershell can't open the `-File` script, entries in `watcher.log` were only scattered 5-minute ones (= every manual run), never advancing every 1 minute. Fixed by having the scheduled task itself copy files from the repo → runtime (the task is the only actor that lives on the real machine) → the rule to prevent recurrence is in the `Install rule` section above
+- **❌ 2026-07-20 misdiagnosis (superseded — do not believe it):** it was once concluded that "Task Scheduler stopped running processes since 10:08 / it's a session token problem / probably fixable with a reboot" — **entirely wrong**; proven that even after rebooting on 29 Jul 19:00 the same error persisted, and other tasks of the same user (OneDrive/Brave/Zoom) ran successfully with 0x0 throughout; the claim that "conhost ran successfully at 10:08" was a manual run, not the task
+- **Limitation of the self-check in `install.ps1`:** it writes the probe result to `%TEMP%` and reads it back from the installing shell — if a later sandbox version also virtualizes `%TEMP%`, it might read the value from the overlay and wrongly report PASS. It currently covers the case actually encountered (overlay only on `%LOCALAPPDATA%`), but to be truly certain the probe task would have to write its result to a path confirmed not to be virtualized
+- **The `Microsoft-Windows-TaskScheduler/Operational` log is disabled** (`IsEnabled: False`) — the earlier `wevtutil sl /e:true` did not take (needs admin), so no events were ever collected to look at; to use it for debugging next time, enable it from an elevated admin PowerShell first

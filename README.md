@@ -1,85 +1,85 @@
 # HibernateGuard
 
-> **⚠️ ARCHIVED (2026-08-10)** — ยกเลิกใช้งานแล้ว รัน `uninstall.ps1` ถอนออกจากเครื่องเรียบร้อย (scheduled task, hooks, runtime dir, busy-flag dir) เหตุผล: เครื่องเข้า sleep เองจากสาเหตุอื่น (`Sleep Reason: Application API` ใน event log) ก่อนที่ idle จะครบ 30 นาทีทุกครั้ง ทำให้ watcher ไม่เคยมีโอกาส trigger จริงเลยตั้งแต่ arm (30 ก.ค.) — ไอซ์เลยรู้สึกว่าใช้ไม่ได้และตัดสินใจเลิกใช้ ไม่ใช่บั๊กของโปรเจกต์เอง แค่ไม่เคยมีจังหวะให้มันทำงาน เก็บ repo ไว้เป็น local archive/reference
+> **⚠️ ARCHIVED (2026-08-10)** — no longer in use; ran `uninstall.ps1` and removed it from the machine completely (scheduled task, hooks, runtime dir, busy-flag dir). Reason: the machine went to sleep on its own for another reason (`Sleep Reason: Application API` in the event log) before idle reached 30 minutes every time, so the watcher never actually had a chance to trigger since it was armed (30 Jul) — Ice felt it was unusable and decided to stop using it. It is not a bug in the project itself, it just never had a chance to run. The repo is kept as a local archive/reference.
 >
-> **ถ้าจะฟื้นใหม่ในอนาคต** ต้องแก้ก่อน: ต้องจัดการกรณีเครื่อง sleep เองมาก่อน (เช่น sync กับ Windows power plan idle timeout ให้สั้นกว่า/สอดคล้องกับ `idleMinutes` หรือ hook เข้ากับ sleep event แทนที่จะพึ่ง idle counter อย่างเดียว) — ไม่งั้นจะเจอปัญหาเดิม
+> **If it is revived in the future** these must be fixed first: it must handle the case where the machine sleeps by itself (e.g. sync with the Windows power plan idle timeout so it is shorter than/consistent with `idleMinutes`, or hook into the sleep event instead of relying on the idle counter alone) — otherwise the same problem will recur
 
-Hibernate เครื่อง Windows อัตโนมัติเมื่อ **Claude Code ทำงานเสร็จแล้ว** และ **ไม่มีการใช้ mouse/keyboard นานเกินกำหนด** — แก้ปัญหาเปิดคอมทิ้งไว้ทั้งคืนเพราะเผลอหลับระหว่างรอ Claude รันงานยาวๆ
+Automatically hibernates a Windows machine when **Claude Code has finished working** and **there has been no mouse/keyboard use for longer than the set time** — fixes the problem of leaving the computer on all night after dozing off while waiting for Claude to run a long task.
 
-## เงื่อนไขการ hibernate (ต้องผ่านทุกข้อ)
+## Hibernate conditions (all must pass)
 
-1. ไม่มี Claude Code session ไหนกำลังตอบอยู่ (ตรวจผ่าน hook — main turn จบแล้ว)
-2. Mouse/keyboard idle ≥ 30 นาที (ปรับได้ใน `config.json`)
-3. ไม่ได้กด pause (ไม่มี `paused.flag`)
-4. ผ่าน popup countdown 90 วินาที (ขยับเมาส์หรือกด Cancel = ยกเลิก)
+1. No Claude Code session is currently responding (checked via hook — main turn has ended)
+2. Mouse/keyboard idle ≥ 30 minutes (adjustable in `config.json`)
+3. Not paused (no `paused.flag`)
+4. Passes a 90-second popup countdown (moving the mouse or pressing Cancel = cancel)
 
-## วิธีทำงาน
+## How it works
 
 ```
-Claude Code hooks                                Task Scheduler (ทุก 1 นาที)
-  UserPromptSubmit → สร้าง <busy>/<sid>.flag       watcher.ps1:
-  Stop/SessionEnd  → ลบ flag                         paused? → ข้าม
-                                                     มี flag สด? → ข้าม
-                                                     idle < 30 นาที? → ข้าม
-                                                     → popup countdown 90 วิ
-                                                     → เช็คซ้ำ → shutdown /h
+Claude Code hooks                                Task Scheduler (every 1 minute)
+  UserPromptSubmit → create <busy>/<sid>.flag      watcher.ps1:
+  Stop/SessionEnd  → delete flag                     paused? → skip
+                                                     fresh flag exists? → skip
+                                                     idle < 30 minutes? → skip
+                                                     → popup countdown 90 s
+                                                     → re-check → shutdown /h
 ```
 
-- Flag ที่ค้างเกิน 6 ชม. (session crash โดยไม่ยิง Stop) ถือว่า stale — ลบทิ้งอัตโนมัติ
-- สคริปต์ + log ติดตั้งที่ `%LOCALAPPDATA%\HibernateGuard` (`watcher.log`)
-- **busy flag อยู่ที่ `%TEMP%\HibernateGuard-busy`** ไม่ใช่ในโฟลเดอร์ติดตั้ง — ดูเหตุผลด้านล่าง
+- A flag that lingers for more than 6 hours (session crashed without firing Stop) is considered stale — deleted automatically
+- Scripts + log are installed at `%LOCALAPPDATA%\HibernateGuard` (`watcher.log`)
+- **The busy flag lives at `%TEMP%\HibernateGuard-busy`**, not in the install folder — see the reason below
 
 ### Why busy flags live in `%TEMP%`
 
-shell tool ของ AI agent (Claude Code) รันใน sandbox ที่ **virtualize การเขียนลง `%LOCALAPPDATA%\HibernateGuard`** — ไฟล์ที่เขียนจะไปอยู่ใน overlay ที่มองเห็นได้เฉพาะใน agent เท่านั้น ไม่ลงดิสก์จริง
+The shell tool of an AI agent (Claude Code) runs in a sandbox that **virtualizes writes to `%LOCALAPPDATA%\HibernateGuard`** — files written go into an overlay visible only inside the agent and are not written to the real disk
 
-hooks ของ Claude Code ก็รันใน sandbox เดียวกัน ตอนทดสอบ 2026-07-30 พบว่า hook สร้าง flag จริง (`9561f7a5….flag` เขียนตรงเวลาที่ยิง prompt) แต่ scheduled task ที่รันบนเครื่องจริงเห็น busy dir **ว่างเปล่า** → busy-check ตายสนิท ถ้า arm ไว้ในสภาพนั้นเครื่องจะ hibernate ทับตอน Claude กำลังรันงานยาว
+Claude Code's hooks run in the same sandbox. When tested on 2026-07-30, the hook did create the flag (`9561f7a5….flag` written at the exact time the prompt was fired), but the scheduled task running on the real machine saw the busy dir as **empty** → the busy-check was completely dead; if it had been armed in that state, the machine would have hibernated on top of Claude while it was running a long task
 
-`%TEMP%` ไม่ถูก virtualize (พิสูจน์แล้วว่าไฟล์ที่ agent เขียนลง `%TEMP%` scheduled task อ่านและรันได้จริง) จึงย้าย busy dir มาที่นี่ — ทั้ง hook และ watcher ต้องชี้ path เดียวกันเสมอ (`hibernate-hook.ps1` กับ `watcher.ps1`)
+`%TEMP%` is not virtualized (proven: files the agent writes to `%TEMP%` can be read and run by the scheduled task), so the busy dir was moved here — both the hook and the watcher must always point to the same path (`hibernate-hook.ps1` and `watcher.ps1`)
 
-## ติดตั้ง
+## Install
 
 ```powershell
 .\install.ps1
 ```
 
-ไม่ต้องใช้สิทธิ์ admin ตัว installer จะ:
-- copy สคริปต์ไป `%LOCALAPPDATA%\HibernateGuard`
-- ลง scheduled task `HibernateGuard` (รันทุก 1 นาที แบบซ่อนหน้าต่าง)
-- เพิ่ม hooks เข้า `~/.claude/settings.json` (backup ไว้ที่ `settings.json.hibernateguard.bak` — hooks มีผลกับ session ใหม่เท่านั้น)
-- สร้าง desktop shortcut **"Hibernate Guard Toggle"** สำหรับ pause/resume
-- เตือนถ้าเครื่องปิด hibernate อยู่ (`powercfg /hibernate on` แบบ admin เพื่อเปิด)
+No admin rights needed. The installer will:
+- copy the scripts to `%LOCALAPPDATA%\HibernateGuard`
+- install the scheduled task `HibernateGuard` (runs every 1 minute, hidden window)
+- add hooks to `~/.claude/settings.json` (backed up at `settings.json.hibernateguard.bak` — hooks only take effect for new sessions)
+- create the desktop shortcut **"Hibernate Guard Toggle"** for pause/resume
+- warn if hibernate is turned off on the machine (`powercfg /hibernate on` as admin to enable it)
 
-> **ค่าเริ่มต้นคือ DRY-RUN** — ระบบจะ log ว่า "จะ hibernate" แต่ไม่ทำจริง ทดสอบจนพอใจแล้วค่อยแก้ `dryRun: false` ใน `%LOCALAPPDATA%\HibernateGuard\config.json`
+> **The default is DRY-RUN** — the system logs "would hibernate" but does not actually do it. Test until satisfied, then change `dryRun: false` in `%LOCALAPPDATA%\HibernateGuard\config.json`
 
 ## Config (`config.json`)
 
-| key | default | ความหมาย |
+| key | default | meaning |
 |---|---|---|
-| `idleMinutes` | 30 | idle กี่นาทีถึงเริ่มพิจารณา hibernate |
-| `countdownSeconds` | 90 | เวลานับถอยหลังใน popup ก่อน hibernate จริง |
-| `staleFlagHours` | 6 | busy flag เก่ากว่านี้ถือว่า stale (session crash) |
-| `dryRun` | true | `true` = log อย่างเดียว ไม่ hibernate จริง |
+| `idleMinutes` | 30 | how many idle minutes before hibernating is considered |
+| `countdownSeconds` | 90 | countdown time in the popup before actually hibernating |
+| `staleFlagHours` | 6 | a busy flag older than this is considered stale (session crash) |
+| `dryRun` | true | `true` = log only, do not actually hibernate |
 
-แก้ config ที่ `%LOCALAPPDATA%\HibernateGuard\config.json` (มีผลรอบเช็คถัดไปทันที ไม่ต้อง restart อะไร)
+Edit the config at `%LOCALAPPDATA%\HibernateGuard\config.json` (takes effect on the next check immediately, nothing needs restarting)
 
-## ทดสอบ (มี test switch ในตัว)
+## Testing (built-in test switches)
 
 ```powershell
-# จำลอง idle 1 ชม. + countdown 5 วิ (dry-run) — popup ขึ้นจริง แต่แค่ log
+# simulate 1 hour of idle + 5 s countdown (dry-run) — the popup really shows up, but only logs
 powershell -File "$env:LOCALAPPDATA\HibernateGuard\watcher.ps1" -SimulateIdleSeconds 3600 -CountdownOverrideSeconds 5
 ```
 
-## ถอนการติดตั้ง
+## Uninstall
 
 ```powershell
 .\uninstall.ps1
 ```
 
-ลบ task + hooks + shortcut + โฟลเดอร์ติดตั้งทั้งหมด
+Removes the task + hooks + shortcut + the entire install folder
 
-## ข้อจำกัดที่รู้อยู่แล้ว
+## Known limitations
 
-- Background task ของ Claude Code (`run_in_background`) ที่ยังรันต่อหลัง main turn จบ จะไม่ถูกนับเป็น busy — ออกแบบไว้ว่า 30 นาที idle เพียงพอให้งานพวกนั้นเสร็จ
-- Hook เพิ่ม latency ~0.3–0.5 วิ ตอนส่ง prompt (powershell startup)
-- ถ้า Claude ค้างรอ permission approval กลางคัน flag จะค้างจนกว่าจะครบ `staleFlagHours`
+- Claude Code background tasks (`run_in_background`) that keep running after the main turn ends are not counted as busy — by design, 30 minutes of idle is enough for them to finish
+- The hook adds ~0.3–0.5 s latency when submitting a prompt (powershell startup)
+- If Claude hangs waiting for a permission approval midway, the flag lingers until `staleFlagHours` elapses
