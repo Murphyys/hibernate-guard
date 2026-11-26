@@ -37,6 +37,12 @@ The runtime has 2 views that don't match, and different components read differen
 
 Found on 2026-07-30: the new hook was deployed to the real disk but the hook still wrote the old path, because the overlay was still shadowing the old script (1164 bytes dated 20 Jul) — **fixing one side is not enough, you must always overwrite both** or the two will silently be different versions
 
+## Credentials & access
+
+> What this project holds or uses, by name only (never values). Revoke from the last column. Every Murphyys repo can also be read (and have issues opened) by the dashboard's fine-grained PAT `hermes-dashboard` — see hermes-jobs. Adding or removing a secret → update this table in the same commit.
+
+None — `config.json` holds only timings. Archived 2026-08-10.
+
 ## Pending / Known issues
 
 _Nothing pending._
